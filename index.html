@@ -23,7 +23,7 @@ td { vertical-align: middle; text-align: center; }
 .dname { font-size: 1.3em; font-weight: bold; }
 .dtemp { font-size: 1.3em; }
 .drain { font-size: 1em; }
-#status { font-size: 0.85em; margin-top: 0.9em; }
+#status { font-size: 1em; margin-top: 0.9em; }
 canvas { display: inline-block; }
 </style>
 </head>
@@ -49,6 +49,7 @@ var REFRESH_MINUTES = 30;
 
 var DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
 var MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+var clockFix = 0, clockKnown = false, lastError = "";
 var data = null, updated = "", failed = false, shownDay = "", em = 16;
 
 function el(id) { return document.getElementById(id); }
@@ -56,7 +57,7 @@ function pad(n) { return n < 10 ? "0" + n : "" + n; }
 
 // The place's local time, whatever time zone the Kindle's browser reports.
 function localNow() {
-  var d = new Date();
+  var d = new Date(new Date().getTime() + clockFix);
   var offset = data ? data.utc_offset_seconds * 1000 : -d.getTimezoneOffset() * 60000;
   return new Date(d.getTime() + offset);   // read with getUTC* only
 }
@@ -136,8 +137,13 @@ function render() {
 
   var n = localNow(), today = isoDay(n);
   shownDay = today;
+  if (!clockKnown && n.getUTCFullYear() < 2026) {   // the Kindle's clock is clearly wrong
+    el("weekday").innerHTML = "&nbsp;";
+    el("date").innerHTML = "Kindle clock is wrong (" + n.getUTCFullYear() + ")";
+  } else {
   el("weekday").innerHTML = DAYS[n.getUTCDay()];
   el("date").innerHTML = MONTHS[n.getUTCMonth()] + " " + n.getUTCDate() + ", " + n.getUTCFullYear();
+  }
 
   if (data) {
     var d = data.daily, c = data.current, t = -1, i;
@@ -169,40 +175,80 @@ function render() {
   }
   el("status").innerHTML = data
     ? PLACE + " &middot; " + (failed ? "Update failed. Last updated " : "Updated ") + updated + " &middot; Open-Meteo.com"
-    : (failed ? "Could not load the weather. Check Wi-Fi. Trying again in 5 minutes." : "Loading weather...");
+    : (failed ? "<b>Could not load the weather.</b> Trying again in 5 minutes.<br><br>Details: " + lastError +
+      "<br>Kindle clock: " + new Date().toString() : "Loading weather...");
 }
 
-function load() {
-  var url = "https://api.open-meteo.com/v1/forecast?latitude=" + LAT + "&longitude=" + LON +
+// One web request that always answers exactly once.
+function request(method, url, callback) {
+  var r, done = false, guard;
+  function finish(why) {
+    if (done) return;
+    done = true;
+    clearTimeout(guard);
+    callback(r, why);
+  }
+  guard = setTimeout(function () { finish("no answer after 30 seconds"); }, 30000);
+  try {
+    r = new XMLHttpRequest();
+    r.onreadystatechange = function () {
+      if (r.readyState === 4) finish(r.status === 200 ? "" : (r.status ? "error " + r.status : "connection refused or blocked"));
+    };
+    r.open(method, url, true);
+    r.send();
+  } catch (e) { finish("" + e); }
+}
+
+// Correct the date from the website's clock when the Kindle's clock is wrong.
+function syncClock(next) {
+  request("HEAD", location.href.split(/[?#]/)[0] + "?t=" + new Date().getTime(), function (r, why) {
+    try {
+      var t = why ? NaN : Date.parse(r.getResponseHeader("Date"));
+      if (!isNaN(t)) { clockFix = t - new Date().getTime(); clockKnown = true; }
+    } catch (e) {}
+    next();
+  });
+}
+
+function getWeather(protocol, next) {
+  var url = protocol + "://api.open-meteo.com/v1/forecast?latitude=" + LAT + "&longitude=" + LON +
     "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m" +
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset" +
     "&temperature_unit=" + UNITS + "&wind_speed_unit=mph&forecast_days=7&timezone=" + encodeURIComponent(TIMEZONE) +
     "&_=" + new Date().getTime();
-  var r = new XMLHttpRequest(), done = false;
+  request("GET", url, function (r, why) {
+    if (!why) {
+      try {
+        var j = JSON.parse(r.responseText);
+        if (!j.daily || !j.current) throw "unexpected answer";
+        data = j;
+        var c = j.current.time;   // local time at the place, to the nearest 15 minutes
+        var t = Date.UTC(+c.substr(0, 4), c.substr(5, 2) - 1, +c.substr(8, 2), +c.substr(11, 2), +c.substr(14, 2)) - j.utc_offset_seconds * 1000;
+        if (Math.abs(new Date().getTime() + clockFix - t) > 3600000) clockFix = t - new Date().getTime();
+        clockKnown = true;
+        var n = localNow();
+        updated = MONTHS[n.getUTCMonth()].substr(0, 3) + " " + n.getUTCDate() + ", " + clock(n.getUTCHours(), n.getUTCMinutes());
+      } catch (e) { why = "" + e; }
+    }
+    if (why) lastError += protocol + ": " + why + ". ";
+    next(!why);
+  });
+}
+
+function load() {
+  lastError = "";
   function finish(ok) {
-    if (done) return;
-    done = true;
     failed = !ok;
     render();
     setTimeout(load, (ok ? REFRESH_MINUTES : 5) * 60000);
   }
-  var guard = setTimeout(function () { finish(false); }, 45000);
-  r.onreadystatechange = function () {
-    if (r.readyState !== 4 || done) return;
-    clearTimeout(guard);
-    var ok = false;
-    try {
-      var j = JSON.parse(r.responseText);
-      if (r.status === 200 && j.daily && j.current) {
-        data = j;
-        var n = localNow();
-        updated = MONTHS[n.getUTCMonth()].substr(0, 3) + " " + n.getUTCDate() + ", " + clock(n.getUTCHours(), n.getUTCMinutes());
-        ok = true;
-      }
-    } catch (e) {}
-    finish(ok);
-  };
-  try { r.open("GET", url, true); r.send(); } catch (e) { clearTimeout(guard); finish(false); }
+  syncClock(function () {
+    render();
+    getWeather("https", function (ok) {
+      if (ok) finish(true);
+      else getWeather("http", finish);   // some old browsers reject the secure connection
+    });
+  });
 }
 
 render();
