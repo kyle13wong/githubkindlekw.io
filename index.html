@@ -15,6 +15,7 @@ body { background: #fff; color: #000; font-family: Georgia, "Bookerly", serif; t
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 td { vertical-align: middle; text-align: center; }
 #temp { font-size: 5.4em; font-weight: bold; line-height: 1; }
+#feels { font-size: 1.6em; font-weight: bold; line-height: 1.3; margin-top: 0.2em; }
 #desc { font-size: 1.6em; line-height: 1.3; margin-top: 0.2em; }
 #facts td { font-size: 1.4em; font-weight: bold; padding-top: 0.6em; }
 .label { display: block; font-size: 0.65em; font-weight: normal; }
@@ -24,17 +25,36 @@ td { vertical-align: middle; text-align: center; }
 .dtemp { font-size: 1.3em; }
 .drain { font-size: 1em; }
 #status { font-size: 1em; margin-top: 0.9em; }
-canvas { display: inline-block; }
+canvas { display: inline-block; vertical-align: middle; }
+/* Landscape: the page is drawn sideways because the Kindle cannot rotate its browser. */
+.side { overflow: hidden; }
+.side #wrap { position: absolute; left: 0; top: 0; padding: 1em 1em 0; overflow: hidden;
+  -webkit-transform-origin: 0 0; transform-origin: 0 0; }
+.side #colA { float: left; width: 47%; }
+.side #colB { float: right; width: 50%; }
+.side #status { clear: both; padding-top: 0.7em; margin: 0; }
+.side #weekday { font-size: 3.4em; }
+.side #temp { font-size: 4.8em; }
+.side #desc { font-size: 1.8em; }
+.side #facts td { padding: 0 0 0.6em; }
+.side #colB .rule { margin: 0.2em 0 0.4em; }
+.side #days td { border: 0; border-bottom: 1px solid #000; padding: 0.3em 0; }
+.side #days tr:last-child td { border-bottom: 0; }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <div id="weekday">&nbsp;</div>
-  <div id="date">&nbsp;</div>
-  <div class="rule"></div>
-  <div id="now"></div>
-  <div class="rule"></div>
-  <div id="days"></div>
+  <div id="colA">
+    <div id="weekday">&nbsp;</div>
+    <div id="date">&nbsp;</div>
+    <div class="rule"></div>
+    <div id="now"></div>
+  </div>
+  <div id="colB">
+    <div id="factbox"></div>
+    <div class="rule"></div>
+    <div id="days"></div>
+  </div>
   <div id="status">Loading weather...</div>
 </div>
 <script>
@@ -45,6 +65,7 @@ var LON = -74.01;
 var TIMEZONE = "America/New_York";
 var UNITS = "fahrenheit";      // or "celsius"
 var REFRESH_MINUTES = 30;
+var LAYOUT = "portrait";       // or "right" / "left" = sideways, cable on that side
 // --------------------------------------------------
 
 var DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
@@ -70,6 +91,19 @@ function dayName(iso) {
 }
 function deg(n) { return n === null || n === undefined ? "--" : (Math.round(n) + "\u00B0").replace("-0\u00B0", "0\u00B0"); }
 function pct(n) { return n === null || n === undefined ? "--" : n + "%"; }
+
+// Highest UV index of the day and the hour it happens, e.g. "6 at 1 PM".
+function uvPeak(day) {
+  var h = data.hourly, best = -1, hour = 0, i;
+  if (!h || !h.uv_index) return "--";
+  for (i = 0; i < h.time.length; i++) {
+    if (h.time[i].substr(0, 10) === day && h.uv_index[i] !== null && h.uv_index[i] > best) {
+      best = h.uv_index[i]; hour = parseInt(h.time[i].substr(11, 2), 10);
+    }
+  }
+  if (best < 0) return "--";
+  return Math.round(best) + (best > 0 ? " at " + (hour % 12 || 12) + (hour < 12 ? " AM" : " PM") : "");
+}
 
 function describe(c) {   // WMO weather codes
   if (c === 0) return ["Clear", "sun"];
@@ -132,7 +166,17 @@ function icon(kind, size, night) {
 
 function render() {
   var w = window.innerWidth || 600, h = window.innerHeight || 700;
-  em = Math.max(10, Math.min(w / 36, h / 43));
+  var side = LAYOUT !== "portrait", wrap = el("wrap"), move = "";
+  document.body.className = side ? "side" : "";
+  if (side) {
+    em = Math.max(8, Math.min(h / 46, w / 34));
+    move = LAYOUT === "right" ? "translate(" + w + "px,0px) rotate(90deg)" : "translate(0px," + h + "px) rotate(-90deg)";
+    wrap.style.width = h + "px"; wrap.style.height = w + "px";
+  } else {
+    em = Math.max(10, Math.min(w / 36, h / 43));
+    wrap.style.width = wrap.style.height = "";
+  }
+  wrap.style.webkitTransform = move; wrap.style.transform = move;
   document.body.style.fontSize = em + "px";
 
   var n = localNow(), today = isoDay(n);
@@ -149,14 +193,15 @@ function render() {
     var d = data.daily, c = data.current, t = -1, i;
     for (i = 0; i < d.time.length; i++) { if (d.time[i] === today) t = i; }
     if (t < 0) {
-      el("now").innerHTML = ""; el("days").innerHTML = "";
+      el("now").innerHTML = ""; el("factbox").innerHTML = ""; el("days").innerHTML = "";
     } else {
       var k = describe(c.weather_code);
       el("now").innerHTML =
-        '<table><tr><td>' + icon(k[1], 11, c.is_day === 0) + '</td><td><div id="temp">' + deg(c.temperature_2m) +
-        '</div><div id="desc">' + k[0] + '</div></td></tr></table>' +
+        '<table><tr><td>' + icon(k[1], side ? 10 : 11, c.is_day === 0) + '</td><td><div id="temp">' + deg(c.temperature_2m) +
+        '</div><div id="feels">Feels like ' + deg(c.apparent_temperature) + '</div><div id="desc">' + k[0] + '</div></td></tr></table>';
+      el("factbox").innerHTML =
         '<table id="facts"><tr>' +
-        '<td><span class="label">Feels like</span>' + deg(c.apparent_temperature) + '</td>' +
+        '<td><span class="label">UV high</span>' + uvPeak(today) + '</td>' +
         '<td><span class="label">High / Low</span>' + deg(d.temperature_2m_max[t]) + ' / ' + deg(d.temperature_2m_min[t]) + '</td>' +
         '<td><span class="label">Rain or snow</span>' + pct(d.precipitation_probability_max[t]) + '</td></tr><tr>' +
         '<td><span class="label">Sunrise</span>' + isoClock(d.sunrise[t]) + '</td>' +
@@ -164,11 +209,15 @@ function render() {
         '<td><span class="label">Wind</span>' + Math.round(c.wind_speed_10m) + ' mph</td></tr></table>';
       var row = "";
       for (i = t + 1; i < d.time.length && i <= t + 4; i++) {
-        row += '<td><div class="dname">' + dayName(d.time[i]) + '</div>' + icon(describe(d.weather_code[i])[1], 5, false) +
+        if (side) {
+          row += '<tr><td class="dname">' + dayName(d.time[i]) + '</td><td>' + icon(describe(d.weather_code[i])[1], 3.6, false) +
+            '</td><td class="dtemp">' + deg(d.temperature_2m_max[i]) + ' / ' + deg(d.temperature_2m_min[i]) + '</td><td class="dtemp">' +
+            pct(d.precipitation_probability_max[i]) + '</td></tr>';
+        } else row += '<td><div class="dname">' + dayName(d.time[i]) + '</div>' + icon(describe(d.weather_code[i])[1], 5, false) +
           '<div class="dtemp">' + deg(d.temperature_2m_max[i]) + ' / ' + deg(d.temperature_2m_min[i]) + '</div>' +
           '<div class="drain">' + pct(d.precipitation_probability_max[i]) + '</div></td>';
       }
-      el("days").innerHTML = '<table><tr>' + row + '</tr></table>';
+      el("days").innerHTML = side ? '<table>' + row + '</table>' : '<table><tr>' + row + '</tr></table>';
       var cs = document.getElementsByTagName("canvas");
       for (i = 0; i < cs.length; i++) drawIcon(cs[i], cs[i].getAttribute("data-kind"), cs[i].getAttribute("data-night") === "1");
     }
@@ -214,7 +263,7 @@ function getWeather(protocol, next) {
   var url = protocol + "://api.open-meteo.com/v1/forecast?latitude=" + LAT + "&longitude=" + LON +
     "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m" +
     "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset" +
-    "&temperature_unit=" + UNITS + "&wind_speed_unit=mph&forecast_days=7&timezone=" + encodeURIComponent(TIMEZONE) +
+    "&hourly=uv_index&temperature_unit=" + UNITS + "&wind_speed_unit=mph&forecast_days=7&timezone=" + encodeURIComponent(TIMEZONE) +
     "&_=" + new Date().getTime();
   request("GET", url, function (r, why) {
     if (!why) {
