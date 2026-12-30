@@ -32,13 +32,15 @@ canvas { display: inline-block; vertical-align: middle; }
   -webkit-transform-origin: 0 0; transform-origin: 0 0; }
 .side #colA { float: left; width: 47%; }
 .side #colB { float: right; width: 50%; }
-.side #status { clear: both; padding-top: 0.7em; margin: 0; }
+.side #status { position: absolute; left: 0; right: 0; bottom: 0.7em; margin: 0; }
+.side #now td { display: block; width: 100%; }
+.side #weekday { white-space: nowrap; }
 .side #weekday { font-size: 3.4em; }
 .side #temp { font-size: 4.8em; }
 .side #desc { font-size: 1.8em; }
 .side #facts td { padding: 0 0 0.6em; }
 .side #colB .rule { margin: 0.2em 0 0.4em; }
-.side #days td { border: 0; border-bottom: 1px solid #000; padding: 0.3em 0; }
+.side #days td { border: 0; border-bottom: 1px solid #000; padding: 1em 0; }
 .side #days tr:last-child td { border-bottom: 0; }
 </style>
 </head>
@@ -65,7 +67,7 @@ var LON = -74.01;
 var TIMEZONE = "America/New_York";
 var UNITS = "fahrenheit";      // or "celsius"
 var REFRESH_MINUTES = 30;
-var LAYOUT = "portrait";       // or "right" / "left" = sideways, cable on that side
+var LAYOUT = "right";          // sideways, cable on the "right" or "left"; or "portrait" = upright
 // --------------------------------------------------
 
 var DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
@@ -169,7 +171,7 @@ function render() {
   var side = LAYOUT !== "portrait", wrap = el("wrap"), move = "";
   document.body.className = side ? "side" : "";
   if (side) {
-    em = Math.max(8, Math.min(h / 46, w / 34));
+    em = Math.max(8, Math.min(h / 46, w / 36));
     move = LAYOUT === "right" ? "translate(" + w + "px,0px) rotate(90deg)" : "translate(0px," + h + "px) rotate(-90deg)";
     wrap.style.width = h + "px"; wrap.style.height = w + "px";
   } else {
@@ -197,7 +199,7 @@ function render() {
     } else {
       var k = describe(c.weather_code);
       el("now").innerHTML =
-        '<table><tr><td>' + icon(k[1], side ? 10 : 11, c.is_day === 0) + '</td><td><div id="temp">' + deg(c.temperature_2m) +
+        '<table><tr><td>' + icon(k[1], 11, c.is_day === 0) + '</td><td><div id="temp">' + deg(c.temperature_2m) +
         '</div><div id="feels">Feels like ' + deg(c.apparent_temperature) + '</div><div id="desc">' + k[0] + '</div></td></tr></table>';
       el("factbox").innerHTML =
         '<table id="facts"><tr>' +
